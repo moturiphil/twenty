@@ -3,7 +3,7 @@
 exports[`MCP agent tools (integration) should describe the agent tools to the model 1`] = `
 [
   {
-    "description": "List the AI agents of the workspace with their prompt, model, role and triggers. System agents (those backing workflow AI steps or installed by an application) are not included.",
+    "description": "List the AI agents of the workspace with their prompt, model, role and triggers. System agents, such as those backing workflow AI steps, and archived agents are not included. Agents installed by an application are listed, but only that application can change them.",
     "inputSchema": {
       "properties": {},
       "type": "object",
@@ -17,29 +17,6 @@ Before creating it, present the plan to the user (prompt, role, triggers) and ge
 Give the agent a role with the least access it needs (use list_roles to find one); without a role it cannot read or write records.
 Write the prompt as standing instructions for every run, and put what to do for a specific trigger in that trigger's instructions.",
     "inputSchema": {
-      "$defs": {
-        "__schema0": {
-          "description": "Id of an existing trigger, as returned by list_agents. Pass it to keep that trigger when updating; omit it for a new trigger.",
-          "format": "uuid",
-          "type": "string",
-        },
-        "__schema1": {
-          "description": "Whether the trigger starts runs. Defaults to true.",
-          "type": "boolean",
-        },
-        "__schema2": {
-          "anyOf": [
-            {
-              "maxLength": 10000,
-              "type": "string",
-            },
-            {
-              "type": "null",
-            },
-          ],
-          "description": "What the agent should do when this trigger fires, on top of its prompt (e.g. 'Post a summary of the new deal in a note on the company').",
-        },
-      },
       "properties": {
         "description": {
           "description": "Optional short description",
@@ -75,13 +52,25 @@ Write the prompt as standing instructions for every run, and put what to do for 
               {
                 "properties": {
                   "id": {
-                    "$ref": "#/$defs/__schema0",
+                    "description": "Id of an existing trigger, as returned by list_agents. Pass it to keep that trigger when updating; omit it for a new trigger.",
+                    "format": "uuid",
+                    "type": "string",
                   },
                   "instructions": {
-                    "$ref": "#/$defs/__schema2",
+                    "anyOf": [
+                      {
+                        "maxLength": 10000,
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                    "description": "What the agent should do when this trigger fires, on top of its prompt (e.g. 'Post a summary of the new deal in a note on the company').",
                   },
                   "isActive": {
-                    "$ref": "#/$defs/__schema1",
+                    "description": "Whether the trigger starts runs. Defaults to true.",
+                    "type": "boolean",
                   },
                   "settings": {
                     "properties": {
@@ -89,13 +78,17 @@ Write the prompt as standing instructions for every run, and put what to do for 
                         "description": "When true, events fired close together are grouped into a single run.",
                         "type": "boolean",
                       },
+                      "condition": {
+                        "description": "Rule expression the record must meet for the trigger to fire, using the object's field names (e.g. "stage == 'CUSTOMER' and previous.stage != 'CUSTOMER'"). previous.<field> reads the value before an update. A relation to one record reads its target's fields, as in a validation rule (company.id, company.employees > 100); previous.<field> only covers the record's own fields.",
+                        "type": "string",
+                      },
                       "eventName": {
                         "description": "'<objectNameSingular>.<action>' where action is created, updated, deleted, destroyed, restored or upserted (e.g. 'opportunity.created'). Wildcards are not allowed.",
                         "pattern": "^[a-z][a-zA-Z0-9]*\\.(created|updated|deleted|destroyed|restored|upserted)$",
                         "type": "string",
                       },
                       "updatedFields": {
-                        "description": "Only for '.updated' events: field names that must change for the trigger to fire.",
+                        "description": "Only for '.updated' and '.upserted' events: field names that must change for the trigger to fire. A relation to one record is named by its id field (e.g. 'companyId').",
                         "items": {
                           "minLength": 1,
                           "type": "string",
@@ -122,13 +115,25 @@ Write the prompt as standing instructions for every run, and put what to do for 
               {
                 "properties": {
                   "id": {
-                    "$ref": "#/$defs/__schema0",
+                    "description": "Id of an existing trigger, as returned by list_agents. Pass it to keep that trigger when updating; omit it for a new trigger.",
+                    "format": "uuid",
+                    "type": "string",
                   },
                   "instructions": {
-                    "$ref": "#/$defs/__schema2",
+                    "anyOf": [
+                      {
+                        "maxLength": 10000,
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                    "description": "What the agent should do when this trigger fires, on top of its prompt (e.g. 'Post a summary of the new deal in a note on the company').",
                   },
                   "isActive": {
-                    "$ref": "#/$defs/__schema1",
+                    "description": "Whether the trigger starts runs. Defaults to true.",
+                    "type": "boolean",
                   },
                   "settings": {
                     "properties": {
@@ -173,29 +178,6 @@ Write the prompt as standing instructions for every run, and put what to do for 
 
 To pause an agent without deleting it, set isActive to false on its triggers. Confirm changes to the role or triggers with the user first.",
     "inputSchema": {
-      "$defs": {
-        "__schema0": {
-          "description": "Id of an existing trigger, as returned by list_agents. Pass it to keep that trigger when updating; omit it for a new trigger.",
-          "format": "uuid",
-          "type": "string",
-        },
-        "__schema1": {
-          "description": "Whether the trigger starts runs. Defaults to true.",
-          "type": "boolean",
-        },
-        "__schema2": {
-          "anyOf": [
-            {
-              "maxLength": 10000,
-              "type": "string",
-            },
-            {
-              "type": "null",
-            },
-          ],
-          "description": "What the agent should do when this trigger fires, on top of its prompt (e.g. 'Post a summary of the new deal in a note on the company').",
-        },
-      },
       "properties": {
         "description": {
           "type": "string",
@@ -238,13 +220,25 @@ To pause an agent without deleting it, set isActive to false on its triggers. Co
               {
                 "properties": {
                   "id": {
-                    "$ref": "#/$defs/__schema0",
+                    "description": "Id of an existing trigger, as returned by list_agents. Pass it to keep that trigger when updating; omit it for a new trigger.",
+                    "format": "uuid",
+                    "type": "string",
                   },
                   "instructions": {
-                    "$ref": "#/$defs/__schema2",
+                    "anyOf": [
+                      {
+                        "maxLength": 10000,
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                    "description": "What the agent should do when this trigger fires, on top of its prompt (e.g. 'Post a summary of the new deal in a note on the company').",
                   },
                   "isActive": {
-                    "$ref": "#/$defs/__schema1",
+                    "description": "Whether the trigger starts runs. Defaults to true.",
+                    "type": "boolean",
                   },
                   "settings": {
                     "properties": {
@@ -252,13 +246,17 @@ To pause an agent without deleting it, set isActive to false on its triggers. Co
                         "description": "When true, events fired close together are grouped into a single run.",
                         "type": "boolean",
                       },
+                      "condition": {
+                        "description": "Rule expression the record must meet for the trigger to fire, using the object's field names (e.g. "stage == 'CUSTOMER' and previous.stage != 'CUSTOMER'"). previous.<field> reads the value before an update. A relation to one record reads its target's fields, as in a validation rule (company.id, company.employees > 100); previous.<field> only covers the record's own fields.",
+                        "type": "string",
+                      },
                       "eventName": {
                         "description": "'<objectNameSingular>.<action>' where action is created, updated, deleted, destroyed, restored or upserted (e.g. 'opportunity.created'). Wildcards are not allowed.",
                         "pattern": "^[a-z][a-zA-Z0-9]*\\.(created|updated|deleted|destroyed|restored|upserted)$",
                         "type": "string",
                       },
                       "updatedFields": {
-                        "description": "Only for '.updated' events: field names that must change for the trigger to fire.",
+                        "description": "Only for '.updated' and '.upserted' events: field names that must change for the trigger to fire. A relation to one record is named by its id field (e.g. 'companyId').",
                         "items": {
                           "minLength": 1,
                           "type": "string",
@@ -285,13 +283,25 @@ To pause an agent without deleting it, set isActive to false on its triggers. Co
               {
                 "properties": {
                   "id": {
-                    "$ref": "#/$defs/__schema0",
+                    "description": "Id of an existing trigger, as returned by list_agents. Pass it to keep that trigger when updating; omit it for a new trigger.",
+                    "format": "uuid",
+                    "type": "string",
                   },
                   "instructions": {
-                    "$ref": "#/$defs/__schema2",
+                    "anyOf": [
+                      {
+                        "maxLength": 10000,
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                    "description": "What the agent should do when this trigger fires, on top of its prompt (e.g. 'Post a summary of the new deal in a note on the company').",
                   },
                   "isActive": {
-                    "$ref": "#/$defs/__schema1",
+                    "description": "Whether the trigger starts runs. Defaults to true.",
+                    "type": "boolean",
                   },
                   "settings": {
                     "properties": {

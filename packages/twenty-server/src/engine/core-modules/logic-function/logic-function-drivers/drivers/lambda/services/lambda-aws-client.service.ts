@@ -22,7 +22,10 @@ import {
   LAMBDA_CLIENT_RETRY_MODE,
   UPDATE_FUNCTION_DURATION_TIMEOUT_IN_SECONDS,
 } from 'src/engine/core-modules/logic-function/logic-function-drivers/drivers/lambda/constants/lambda-driver.constant';
-import { type LambdaDriverOptions } from 'src/engine/core-modules/logic-function/logic-function-drivers/drivers/lambda/types/lambda-driver.type';
+import {
+  type LambdaConnectionOptions,
+  type LambdaDriverOptions,
+} from 'src/engine/core-modules/logic-function/logic-function-drivers/drivers/lambda/types/lambda-driver.type';
 import { addLambdaRateLimitErrorMiddleware } from 'src/engine/core-modules/logic-function/logic-function-drivers/drivers/lambda/utils/add-lambda-rate-limit-error-middleware.util';
 import { buildAwsRequestHandlerOptions } from 'src/utils/aws-request-handler.util';
 
@@ -35,7 +38,11 @@ export class LambdaAwsClientService {
     | undefined;
   private credentialsExpiry: Date | null = null;
 
-  constructor(private readonly options: LambdaDriverOptions) {}
+  constructor(
+    private readonly options: LambdaConnectionOptions &
+      Pick<LambdaDriverOptions, 'cacheStorageService'>,
+    private readonly maxAttempts: number = LAMBDA_CLIENT_MAX_ATTEMPTS,
+  ) {}
 
   async getLambdaClient() {
     if (
@@ -48,7 +55,7 @@ export class LambdaAwsClientService {
         ...(isDefined(this.options.subhostingRole) && {
           credentials: await this.getAssumeRoleCredentials(),
         }),
-        maxAttempts: LAMBDA_CLIENT_MAX_ATTEMPTS,
+        maxAttempts: this.maxAttempts,
         retryMode: LAMBDA_CLIENT_RETRY_MODE,
         requestHandler: buildAwsRequestHandlerOptions({
           requestTimeoutMs: LAMBDA_CLIENT_REQUEST_TIMEOUT_MS,

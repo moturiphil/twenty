@@ -4,7 +4,6 @@ import { WORKFLOW_RUN_GQL_FIELDS } from 'test/integration/constants/workflow-gql
 const client = request(`http://localhost:${APP_PORT}`);
 
 export type WorkflowRunStatusType =
-  | 'NOT_STARTED'
   | 'RUNNING'
   | 'COMPLETED'
   | 'FAILED'
@@ -39,7 +38,6 @@ export type WorkflowRunResponse = {
   id: string;
   status: WorkflowRunStatusType;
   state: WorkflowRunState;
-  workflowVersionId: string | null;
   coreWorkflowVersionId: string | null;
 };
 
@@ -86,7 +84,6 @@ export const destroyWorkflowRun = async (
 };
 
 const PENDING_WORKFLOW_RUN_STATUSES: WorkflowRunStatusType[] = [
-  'NOT_STARTED',
   'ENQUEUED',
   'RUNNING',
   'STOPPING',
@@ -94,7 +91,7 @@ const PENDING_WORKFLOW_RUN_STATUSES: WorkflowRunStatusType[] = [
 
 export const waitForWorkflowCompletion = async (
   workflowRunId: string,
-  maxAttempts = 30,
+  maxAttempts = 120,
   intervalMs = 500,
 ): Promise<WorkflowRunResponse | null> => {
   let workflowRun = await getWorkflowRun(workflowRunId);
@@ -117,7 +114,7 @@ export const waitForWorkflowRunStepStatus = async (
   workflowRunId: string,
   stepId: string,
   expectedStatus: string,
-  maxAttempts = 30,
+  maxAttempts = 120,
   intervalMs = 500,
 ): Promise<WorkflowRunResponse | null> => {
   let workflowRun = await getWorkflowRun(workflowRunId);
@@ -140,7 +137,7 @@ export const waitForWorkflowRunStepStatus = async (
 export const waitForWorkflowRunStatus = async (
   workflowRunId: string,
   expectedStatus: WorkflowRunStatusType,
-  maxAttempts = 30,
+  maxAttempts = 120,
   intervalMs = 500,
 ): Promise<WorkflowRunResponse | null> => {
   let workflowRun = await getWorkflowRun(workflowRunId);

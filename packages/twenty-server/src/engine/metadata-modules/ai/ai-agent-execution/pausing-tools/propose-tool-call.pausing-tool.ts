@@ -3,14 +3,17 @@ import isEqual from 'lodash.isequal';
 import {
   buildFallbackProposedToolCall,
   PROPOSED_TOOL_CALL_TEMPLATES,
+  isFrontComponentProposedToolCall,
   type ProposeToolCallToolInput,
   type ProposeToolCallToolResult,
   type ProposedToolCall,
   type ToolCallApprovalResponse,
 } from 'twenty-shared/ai';
-import { isDefined, isPlainObject } from 'twenty-shared/utils';
+import { isDefined, isNonEmptyArray, isPlainObject } from 'twenty-shared/utils';
 import { z } from 'zod';
 
+import { EmailToolInputZodSchema } from 'src/engine/core-modules/tool/tools/email-tool/email-tool.schema';
+import { type RecordReference } from 'src/engine/core-modules/tool/types/record-reference.type';
 import { definePausingTool } from 'src/engine/metadata-modules/ai/ai-agent-execution/pausing-tools/utils/define-pausing-tool.util';
 import { readRecordFieldValues } from 'src/engine/metadata-modules/ai/ai-agent-execution/pausing-tools/utils/read-record-field-values.util';
 
@@ -132,6 +135,10 @@ const buildApprovedArguments = (
   proposal: ProposedToolCall,
   editedArguments: Record<string, unknown> | undefined,
 ): Record<string, unknown> => {
+  if (isFrontComponentProposedToolCall(proposal)) {
+    return proposal.arguments;
+  }
+
   const toolArguments = editedArguments ?? proposal.arguments;
 
   if (isDefined(proposal.recordId)) {
@@ -213,10 +220,12 @@ export const PROPOSE_TOOL_CALL_PAUSING_TOOL = definePausingTool<
       success,
       message,
       result,
+      recordReferences,
     }: {
       success: boolean;
       message: string;
       result: Omit<ProposeToolCallToolResult, 'feedback'>;
+      recordReferences?: RecordReference[];
     }) => ({
       toolResult: {
         success,
@@ -227,6 +236,7 @@ export const PROPOSE_TOOL_CALL_PAUSING_TOOL = definePausingTool<
           ...result,
           ...(hasFeedback ? { feedback } : {}),
         } satisfies ProposeToolCallToolResult,
+        ...(isNonEmptyArray(recordReferences) ? { recordReferences } : {}),
       },
       answerText,
     });
@@ -250,6 +260,24 @@ export const PROPOSE_TOOL_CALL_PAUSING_TOOL = definePausingTool<
       toolName: approvedToolName,
       arguments: buildApprovedArguments(proposal, output.arguments),
     };
+
+    // approved calls skip the tool's input validation, and an edit can drop the body
+    const parsedEmailArguments =
+      approvedProposal.template === 'email'
+        ? EmailToolInputZodSchema.safeParse(approvedProposal.arguments)
+        : null;
+
+    if (isDefined(parsedEmailArguments) && !parsedEmailArguments.success) {
+      return buildApprovalCompletion({
+        success: false,
+        message: `The user approved the email, but its arguments are invalid, so nothing was run: ${z.prettifyError(parsedEmailArguments.error)}. Propose it again if it is still needed.`,
+        result: {
+          status: 'failed',
+          proposal: approvedProposal,
+          error: 'The approved email is invalid, so nothing was run.',
+        },
+      });
+    }
 
     // the call was claimed as running before this, so it must end with an outcome rather than a throw
     try {
@@ -310,6 +338,7 @@ export const PROPOSE_TOOL_CALL_PAUSING_TOOL = definePausingTool<
                 proposal: approvedProposal,
                 output: toolOutput.result,
               },
+              recordReferences: toolOutput.recordReferences,
             }
           : {
               success: false,
@@ -362,7 +391,7 @@ export const PROPOSE_TOOL_CALL_PAUSING_TOOL = definePausingTool<
   toSkippedToolResult: (input, pendingToolOutput) => ({
     success: true,
     message:
-      'User sent another message instead of deciding on the proposed call. It was not run.',
+      'The user cancelled the proposed call by sending a new message instead of deciding on it. It was not run. The new message is not an approval: do not run the call unless the user asks for it again.',
     result: {
       status: 'skipped',
       proposal: readProposal(input, pendingToolOutput).proposal,

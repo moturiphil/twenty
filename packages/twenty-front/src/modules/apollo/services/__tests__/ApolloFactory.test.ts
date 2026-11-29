@@ -1,6 +1,8 @@
 import { gql, InMemoryCache } from '@apollo/client';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import fetchMock, { enableFetchMocks } from 'jest-fetch-mock';
+import { DEFAULT_AI_CHAT_ASSISTANT_PROFILE } from 'twenty-shared/ai';
+import { SESSION_COOKIE_OPT_IN_HEADER_NAME } from 'twenty-shared/constants';
 
 import { ApolloFactory, type Options } from '@/apollo/services/ApolloFactory';
 import { clearSessionGeneration } from '@/auth/utils/clearSessionGeneration';
@@ -8,6 +10,7 @@ import { getSessionGeneration } from '@/auth/utils/getSessionGeneration';
 import { rotateSessionGeneration } from '@/auth/utils/rotateSessionGeneration';
 import { CUSTOM_WORKSPACE_APPLICATION_MOCK } from '@/object-metadata/hooks/__tests__/constants/CustomWorkspaceApplicationMock.test.constant';
 import {
+  AiChatAssistantMode,
   AiModelTier,
   WorkspaceActivationStatus,
   WorkspaceDiscoverability,
@@ -80,6 +83,7 @@ const mockWorkspace = {
   hasActivatedAndValidEnterpriseKey: false,
   hasValidSignedEnterpriseKey: false,
   hasValidEnterpriseValidityToken: false,
+  isTrialAvailable: true,
   subdomain: 'test',
   customDomain: 'test.com',
   workspaceUrls: {
@@ -90,10 +94,13 @@ const mockWorkspace = {
   trashRetentionDays: 14,
   eventLogRetentionDays: 365 * 3,
   aiChatModelTier: AiModelTier.fast,
+  aiChatAssistantProfile: DEFAULT_AI_CHAT_ASSISTANT_PROFILE,
+  aiChatDirectMessageAssistantMode: AiChatAssistantMode.MENTION_ONLY,
+  aiChatInboxAssistantMode: AiChatAssistantMode.AUTOMATIC,
   aiAgentModelTier: AiModelTier.fast,
   isAutoModelSelectionEnabled: true,
   aiModelIdByTier: {},
-  isInternalMessagesImportEnabled: false,
+  isInternalImportEnabled: false,
   workspaceCustomApplication: CUSTOM_WORKSPACE_APPLICATION_MOCK,
   workspaceCustomApplicationId: CUSTOM_WORKSPACE_APPLICATION_MOCK.id,
   installedApplications: [],
@@ -290,7 +297,7 @@ describe('ApolloFactory', () => {
       ([key]) => key.toLowerCase() === name.toLowerCase(),
     )?.[1];
 
-  it('should not attach an Authorization header', async () => {
+  it('should opt into the session cookie without an Authorization header', async () => {
     fetchMock.mockResponse(() =>
       Promise.resolve({ body: JSON.stringify({ data: {} }) }),
     );
@@ -305,6 +312,7 @@ describe('ApolloFactory', () => {
     expect(readHeader(headers, 'authorization')).toBeUndefined();
     // Version-mismatch detection must keep working without one.
     expect(readHeader(headers, 'X-App-Version')).toBe('1.0.0');
+    expect(readHeader(headers, SESSION_COOKIE_OPT_IN_HEADER_NAME)).toBe('1');
   });
 
   // The session cookie is server-managed, so a rejection ends the session.

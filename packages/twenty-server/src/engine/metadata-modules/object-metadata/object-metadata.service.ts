@@ -30,12 +30,14 @@ import {
   ObjectMetadataExceptionCode,
 } from 'src/engine/metadata-modules/object-metadata/object-metadata.exception';
 import { WorkspaceCacheService } from 'src/engine/workspace-cache/services/workspace-cache.service';
+import { computeFieldMetadataOptionOperationsForFieldMetadatas } from 'src/engine/metadata-modules/flat-field-metadata-option/utils/compute-field-metadata-option-operations-for-field-metadatas.util';
 import { WorkspaceMigrationBuilderException } from 'src/engine/workspace-manager/workspace-migration/exceptions/workspace-migration-builder-exception';
 import { WorkspaceMigrationValidateBuildAndRunService } from 'src/engine/workspace-manager/workspace-migration/services/workspace-migration-validate-build-and-run-service';
 import { type UniversalFlatFieldMetadata } from 'src/engine/workspace-manager/workspace-migration/universal-flat-entity/types/universal-flat-field-metadata.type';
 import { type UniversalFlatObjectMetadata } from 'src/engine/workspace-manager/workspace-migration/universal-flat-entity/types/universal-flat-object-metadata.type';
 import { InjectWorkspaceScopedRepository } from 'src/engine/twenty-orm/workspace-scoped-repository/inject-workspace-scoped-repository.decorator';
 import { WorkspaceScopedRepository } from 'src/engine/twenty-orm/workspace-scoped-repository/workspace-scoped-repository';
+import { STANDARD_NAVIGATION_MENU_ITEMS } from 'src/engine/workspace-manager/twenty-standard-application/constants/standard-navigation-menu-item.constant';
 
 const MAX_OBJECTS_PER_BATCH_UPDATE = 100;
 
@@ -299,17 +301,20 @@ export class ObjectMetadataService {
     workspaceId,
     isSystemBuild = false,
     ownerFlatApplication,
+    shouldDeferActions,
   }: {
     deleteObjectInput: DeleteOneObjectInput;
     workspaceId: string;
     isSystemBuild?: boolean;
     ownerFlatApplication?: FlatApplication;
+    shouldDeferActions?: boolean;
   }): Promise<FlatObjectMetadata> {
     const deletedObjectMetadataDtos = await this.deleteManyObjectMetadatas({
       deleteObjectInputs: [deleteObjectInput],
       workspaceId,
       isSystemBuild,
       ownerFlatApplication,
+      shouldDeferActions,
     });
 
     if (deletedObjectMetadataDtos.length !== 1) {
@@ -329,11 +334,13 @@ export class ObjectMetadataService {
     deleteObjectInputs,
     isSystemBuild = false,
     ownerFlatApplication,
+    shouldDeferActions,
   }: {
     deleteObjectInputs: DeleteOneObjectInput[];
     workspaceId: string;
     isSystemBuild?: boolean;
     ownerFlatApplication?: FlatApplication;
+    shouldDeferActions?: boolean;
   }): Promise<FlatObjectMetadata[]> {
     if (deleteObjectInputs.length === 0) {
       return [];
@@ -352,6 +359,7 @@ export class ObjectMetadataService {
       flatFieldMetadataMaps,
       flatIndexMaps,
       flatViewMaps,
+      flatFieldMetadataOptionMaps,
     } =
       await this.flatEntityMapsCacheService.getOrRecomputeManyOrAllFlatEntityMaps(
         {
@@ -361,6 +369,7 @@ export class ObjectMetadataService {
             'flatIndexMaps',
             'flatFieldMetadataMaps',
             'flatViewMaps',
+            'flatFieldMetadataOptionMaps',
           ],
         },
       );
@@ -457,6 +466,7 @@ export class ObjectMetadataService {
     const validateAndBuildResult =
       await this.workspaceMigrationValidateBuildAndRunService.validateBuildAndRunWorkspaceMigration(
         {
+          shouldDeferActions,
           allFlatEntityOperationByMetadataName: {
             objectMetadata: {
               flatEntityToCreate: [],
@@ -473,6 +483,14 @@ export class ObjectMetadataService {
               flatEntityToDelete: flatFieldMetadatasToDelete,
               flatEntityToUpdate: [],
             },
+            fieldMetadataOption:
+              computeFieldMetadataOptionOperationsForFieldMetadatas({
+                flatFieldMetadatasToDelete,
+                existingFlatFieldMetadataOptionMaps:
+                  flatFieldMetadataOptionMaps,
+                applicationUniversalIdentifier:
+                  resolvedOwnerFlatApplication.universalIdentifier,
+              }),
             view: {
               flatEntityToCreate: [],
               flatEntityToDelete: Object.values(
@@ -502,10 +520,12 @@ export class ObjectMetadataService {
     createObjectInput,
     workspaceId,
     ownerFlatApplication,
+    shouldDeferActions,
   }: {
     createObjectInput: CreateObjectInput;
     workspaceId: string;
     ownerFlatApplication?: FlatApplication;
+    shouldDeferActions?: boolean;
   }): Promise<FlatObjectMetadata> {
     const { workspaceCustomFlatApplication } =
       await this.applicationService.findWorkspaceTwentyStandardAndCustomApplicationOrThrow(
@@ -546,6 +566,7 @@ export class ObjectMetadataService {
     const validateAndBuildResult =
       await this.workspaceMigrationValidateBuildAndRunService.validateBuildAndRunWorkspaceMigration(
         {
+          shouldDeferActions,
           allFlatEntityOperationByMetadataName: {
             objectMetadata: {
               flatEntityToCreate: [flatObjectMetadataToCreate],
@@ -648,9 +669,19 @@ export class ObjectMetadataService {
       (item): item is FlatNavigationMenuItem =>
         isDefined(item) && !isDefined(item.userWorkspaceId),
     );
+    const workspaceSection = workspaceLevelItems.find(
+      (item) =>
+        item.universalIdentifier ===
+        STANDARD_NAVIGATION_MENU_ITEMS.workspaceSection.universalIdentifier,
+    );
+    const siblingItems = isDefined(workspaceSection)
+      ? workspaceLevelItems.filter(
+          (item) => item.parentId === workspaceSection.id,
+        )
+      : workspaceLevelItems;
     const nextPosition =
-      workspaceLevelItems.length > 0
-        ? Math.max(...workspaceLevelItems.map((item) => item.position)) + 1
+      siblingItems.length > 0
+        ? Math.max(...siblingItems.map((item) => item.position)) + 1
         : 0;
 
     const newId = v4();
@@ -667,14 +698,21 @@ export class ObjectMetadataService {
         objectMetadata.universalIdentifier,
       viewId: null,
       viewUniversalIdentifier: null,
-      folderId: null,
-      folderUniversalIdentifier: null,
+      parentId: workspaceSection?.id ?? null,
+      parentUniversalIdentifier: workspaceSection?.universalIdentifier ?? null,
       pageLayoutId: null,
       pageLayoutUniversalIdentifier: null,
       agentChatChannelId: null,
       agentChatChannelUniversalIdentifier: null,
+      workflowId: null,
+      workflowUniversalIdentifier: null,
+      agentId: null,
+      agentUniversalIdentifier: null,
       name: null,
       link: null,
+      nativePageKey: null,
+      builtInSectionKey: null,
+      visibleItemLimit: null,
       icon: null,
       color: null,
       position: nextPosition,
@@ -682,6 +720,8 @@ export class ObjectMetadataService {
       applicationId: workspaceCustomApplicationId,
       applicationUniversalIdentifier:
         workspaceCustomApplicationUniversalIdentifier,
+      isActive: true,
+      overrides: null,
       createdAt: now,
       updatedAt: now,
     };

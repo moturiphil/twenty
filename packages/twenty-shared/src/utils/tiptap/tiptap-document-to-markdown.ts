@@ -138,7 +138,11 @@ const renderSkillTag = (node: TipTapNode): string => {
   return typeof label === 'string' ? label : '';
 };
 
-const renderListItem = (item: TipTapNode, marker: string): string => {
+const renderListItem = (
+  item: TipTapNode,
+  marker: string,
+  checkbox = '',
+): string => {
   const [firstLine = '', ...continuationLines] = renderChildren(item)
     .trim()
     .split('\n');
@@ -147,7 +151,7 @@ const renderListItem = (item: TipTapNode, marker: string): string => {
     .map((line) => (line === '' ? '' : `${indentation}${line}`))
     .join('\n');
 
-  return `${marker}${firstLine}${
+  return `${marker}${checkbox}${firstLine}${
     indentedContinuation === '' ? '' : `\n${indentedContinuation}`
   }\n`;
 };
@@ -172,7 +176,7 @@ const renderTipTapNodeToMarkdown = (node: TipTapNode): string => {
           escapeMarkdownText(node.text ?? ''),
         );
     case TIPTAP_NODE_TYPES.HARD_BREAK:
-      return '\n';
+      return '  \n';
     case TIPTAP_NODE_TYPES.VARIABLE_TAG:
       return typeof node.attrs?.variable === 'string'
         ? node.attrs.variable
@@ -198,7 +202,8 @@ const renderTipTapNodeToMarkdown = (node: TipTapNode): string => {
         .map((item) =>
           renderListItem(
             item,
-            item.attrs?.checked === true ? '- [x] ' : '- [ ] ',
+            '- ',
+            item.attrs?.checked === true ? '[x] ' : '[ ] ',
           ),
         )
         .join('')}\n`;

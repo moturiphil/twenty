@@ -1,10 +1,14 @@
 import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
 import { type View } from '@/views/types/View';
 import {
-  CoreObjectNameSingular,
+  INBOX_OBJECT_NAMES_BY_LEGACY_NAME,
+  LEGACY_INBOX_OBJECT_NAMES_BY_LEGACY_NAME,
+} from 'twenty-shared/ai';
+import {
+  StandardObjectNameSingular,
   NavigationMenuItemType,
 } from 'twenty-shared/types';
-import { isDefined } from 'twenty-shared/utils';
+import { isDefined, isNativePageKey } from 'twenty-shared/utils';
 import { type NavigationMenuItem } from '~/generated-metadata/graphql';
 
 export const filterAndSortNavigationMenuItems = (
@@ -21,8 +25,10 @@ export const filterAndSortNavigationMenuItems = (
 
   // Chat favorites are listed in the chat menu instead
   const hiddenRecordObjectNames: string[] = [
-    CoreObjectNameSingular.AgentChatThread,
-    CoreObjectNameSingular.Workflow,
+    // TODO(@bosiraphael): remove the legacy name with IS_INBOX_OBJECT_NAMING_ENABLED
+    LEGACY_INBOX_OBJECT_NAMES_BY_LEGACY_NAME.agentChatThread,
+    INBOX_OBJECT_NAMES_BY_LEGACY_NAME.agentChatThread,
+    StandardObjectNameSingular.Workflow,
   ];
 
   const hiddenRecordObjectMetadataIds = new Set(
@@ -39,8 +45,17 @@ export const filterAndSortNavigationMenuItems = (
       if (item.type === NavigationMenuItemType.LINK) {
         return true;
       }
+      if (item.type === NavigationMenuItemType.NATIVE_PAGE) {
+        return isNativePageKey(item.nativePageKey);
+      }
       if (item.type === NavigationMenuItemType.PAGE_LAYOUT) {
         return isDefined(item.pageLayoutId);
+      }
+      if (item.type === NavigationMenuItemType.WORKFLOW) {
+        return isDefined(item.workflowId);
+      }
+      if (item.type === NavigationMenuItemType.AGENT) {
+        return isDefined(item.agentId);
       }
       if (item.type === NavigationMenuItemType.OBJECT) {
         return (

@@ -5,6 +5,7 @@ import { SettingsBillingSubscriptionInfoCard } from '@/settings/billing/componen
 import { SettingsBillingSubscriptionInfoCardHeaderActions } from '@/settings/billing/components/internal/SettingsBillingSubscriptionInfoCardHeaderActions';
 import { SettingsBillingSubscriptionInfoModals } from '@/settings/billing/components/internal/SettingsBillingSubscriptionInfoModals';
 import { BILLING_MODAL_IDS } from '@/settings/billing/constants/BillingModalIds';
+import { SETTINGS_BILLING_PERSONAL_AI_USAGE_COMPARISON_ROW } from '@/settings/billing/constants/SettingsBillingPersonalAiUsageComparisonRow';
 import { useApplyBillingSubscriptionChange } from '@/settings/billing/hooks/useApplyBillingSubscriptionChange';
 import { useApplyCurrentWorkspaceBillingUpdate } from '@/settings/billing/hooks/useApplyCurrentWorkspaceBillingUpdate';
 import { useBillingSubscriptionChangeWording } from '@/settings/billing/hooks/useBillingSubscriptionChangeWording';
@@ -20,6 +21,7 @@ import { useNextInterval } from '@/settings/billing/hooks/useNextInterval';
 import { useNextPlan } from '@/settings/billing/hooks/useNextPlan';
 import { useSplitPhaseItemsInPrices } from '@/settings/billing/hooks/useSplitPhaseItemsInPrices';
 import { billingHasPaymentMethodSelector } from '@/settings/billing/states/billingHasPaymentMethodSelector';
+import { getMonthlyAmountFromBillingPeriodCents } from '@/settings/billing/utils/getMonthlyAmountFromBillingPeriodCents';
 import { isSendInvoiceBillingSubscription } from '@/settings/billing/utils/isSendInvoiceBillingSubscription';
 import { isSubscriptionPaymentOverdue } from '@/settings/billing/utils/isSubscriptionPaymentOverdue';
 import { useHasPermissionFlag } from '@/settings/roles/hooks/useHasPermissionFlag';
@@ -28,12 +30,18 @@ import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomState
 import { useSubscriptionStatus } from '@/workspace/hooks/useSubscriptionStatus';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { useMutation } from '@apollo/client/react';
+import { plural } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react/macro';
 import { useState } from 'react';
 import { isDefined, isNonEmptyArray } from 'twenty-shared/utils';
 import { useToast } from 'twenty-ui/components/feedback';
 import { Section } from 'twenty-ui/components/layout';
-import { IconClockPlay, IconCoins, IconTag } from 'twenty-ui/icon';
+import {
+  IconClockPlay,
+  IconCoins,
+  IconSparkles,
+  IconTag,
+} from 'twenty-ui/icon';
 import {
   CancelSwitchResourceCreditPriceDocument,
   PermissionFlagType,
@@ -59,7 +67,7 @@ export const SettingsBillingSubscriptionInfo = ({
   onUpdatePayment: () => void;
   isUpdatePaymentDisabled: boolean;
 }) => {
-  const { t } = useLingui();
+  const { i18n, t } = useLingui();
   const { formatNumber } = useNumberFormat();
 
   const { openDialog } = useDialog();
@@ -68,7 +76,11 @@ export const SettingsBillingSubscriptionInfo = ({
 
   const { applyCurrentWorkspaceBillingUpdate } =
     useApplyCurrentWorkspaceBillingUpdate();
-  const { refetchResourceCreditUsage } = useGetResourceCreditUsage();
+  const {
+    refetchResourceCreditUsage,
+    isGetResourceCreditUsageQueryLoaded,
+    getResourceCreditUsage,
+  } = useGetResourceCreditUsage();
 
   const { currentResourceCreditBillingPrice } = useCurrentResourceCredit();
 
@@ -137,7 +149,7 @@ export const SettingsBillingSubscriptionInfo = ({
   };
 
   const hasPermissionToEndTrialPeriod = useHasPermissionFlag(
-    PermissionFlagType.WORKSPACE,
+    PermissionFlagType.BILLING,
   );
 
   const {
@@ -145,6 +157,8 @@ export const SettingsBillingSubscriptionInfo = ({
     perSeatAmountCents,
     seatsSubtotalCents,
     creditsSubtotalCents,
+    applicationsCount,
+    applicationsSubtotalCents,
     totalCents,
   } = useBillingSubscriptionCost();
 
@@ -156,8 +170,10 @@ export const SettingsBillingSubscriptionInfo = ({
   ) =>
     isDefined(cents)
       ? formatNumber(
-          (currentInterval === SubscriptionInterval.Year ? cents / 12 : cents) /
-            100,
+          getMonthlyAmountFromBillingPeriodCents({
+            cents,
+            isYearlyPlan: currentInterval === SubscriptionInterval.Year,
+          }),
           { decimals: 2 },
         )
       : undefined;
@@ -251,9 +267,25 @@ export const SettingsBillingSubscriptionInfo = ({
   const creditsSubtotalValue = isDefined(creditsSubtotalDisplay)
     ? `$${creditsSubtotalDisplay}`
     : '-';
-  const creditsSubtotalDetails = isDefined(currentCreditsByPeriod)
-    ? t`(${formatNumber(currentCreditsByPeriod, { decimals: 2 })} credits)`
+  const currentCreditsByPeriodDisplay = isDefined(currentCreditsByPeriod)
+    ? formatNumber(currentCreditsByPeriod, { decimals: 2 })
     : undefined;
+  const creditsSubtotalDetails = isDefined(currentCreditsByPeriodDisplay)
+    ? currentInterval === SubscriptionInterval.Month
+      ? t`(${currentCreditsByPeriodDisplay} credits/month)`
+      : t`(${currentCreditsByPeriodDisplay} credits/year)`
+    : undefined;
+  const applicationsSubtotalDisplay = formatBillingPeriodCentsToMonthlyDisplay(
+    applicationsSubtotalCents,
+  );
+  const applicationsSubtotalValue =
+    applicationsCount > 0
+      ? isDefined(applicationsSubtotalDisplay)
+        ? `$${applicationsSubtotalDisplay}`
+        : '-'
+      : undefined;
+  const applicationCountLabel = applicationsCount === 1 ? t`app` : t`apps`;
+  const applicationsSubtotalDetails = t`(${applicationsCount} ${applicationCountLabel})`;
   const totalValue = isDefined(totalDisplay) ? `$${totalDisplay}` : '-';
   const totalIntervalSubtitle = isDefined(totalDisplay)
     ? currentInterval === SubscriptionInterval.Month
@@ -319,6 +351,52 @@ export const SettingsBillingSubscriptionInfo = ({
         ]
       : []),
   ];
+
+  const personalAiUsageCell =
+    SETTINGS_BILLING_PERSONAL_AI_USAGE_COMPARISON_ROW.plans[
+      currentPlan.planKey
+    ];
+
+  const resourceCreditUsage = isGetResourceCreditUsageQueryLoaded
+    ? getResourceCreditUsage()
+    : undefined;
+  const workspaceCreditsPerSeatPerMonth =
+    isDefined(resourceCreditUsage) &&
+    resourceCreditUsage.workspaceCreditsSeats > 0
+      ? resourceCreditUsage.workspaceCreditsGrantedForSeats /
+        resourceCreditUsage.workspaceCreditsSeats /
+        (currentInterval === SubscriptionInterval.Year ? 12 : 1)
+      : 0;
+  const workspaceCreditsPerSeatPerMonthDisplay = formatNumber(
+    workspaceCreditsPerSeatPerMonth,
+    { decimals: 2 },
+  );
+
+  const includedPerSeatItems = [
+    ...(currentBillingSubscription.hasUserCredits &&
+    personalAiUsageCell.kind === 'text'
+      ? [
+          {
+            Icon: IconSparkles,
+            label: t`Personal AI usage`,
+            value: i18n._(personalAiUsageCell.text),
+          },
+        ]
+      : []),
+    ...(workspaceCreditsPerSeatPerMonth > 0
+      ? [
+          {
+            Icon: IconCoins,
+            label: t`Workspace credits`,
+            value: plural(workspaceCreditsPerSeatPerMonth, {
+              one: `${workspaceCreditsPerSeatPerMonthDisplay} credit/month`,
+              other: `${workspaceCreditsPerSeatPerMonthDisplay} credits/month`,
+            }),
+          },
+        ]
+      : []),
+  ];
+
   const [isCancellingMeteredSwitch, setIsCancellingMeteredSwitch] =
     useState(false);
 
@@ -351,7 +429,9 @@ export const SettingsBillingSubscriptionInfo = ({
     isLoading: boolean;
     setIsLoading: (isLoading: boolean) => void;
   }) => {
-    if (isAnyActionLoading || isLoading) return;
+    if (isAnyActionLoading || isLoading) {
+      return;
+    }
 
     setIsLoading(true);
     try {
@@ -396,6 +476,11 @@ export const SettingsBillingSubscriptionInfo = ({
         description={subscriptionDescription}
       />
       <SettingsBillingSubscriptionInfoCard
+        applicationsSubtotalDetails={applicationsSubtotalDetails}
+        applicationsSubtotalValue={applicationsSubtotalValue}
+        billingEmail={currentWorkspace.billingCustomer?.stripeCustomerEmail}
+        onBillingEmailClick={onManageBilling}
+        isBillingEmailActionDisabled={isManageBillingDisabled}
         canDisplaySwitchToMonthlyAction={canDisplaySwitchToMonthlyAction}
         canDisplaySwitchToYearlyAction={canDisplaySwitchToYearlyAction}
         creditsSubtotalDetails={creditsSubtotalDetails}
@@ -430,6 +515,7 @@ export const SettingsBillingSubscriptionInfo = ({
             shouldUpdatePayment={shouldUpdatePayment}
           />
         }
+        includedPerSeatItems={includedPerSeatItems}
         isSubscriptionActionDisabled={isSubscriptionActionDisabled}
         onSwitchToMonthly={() =>
           openDialog(BILLING_MODAL_IDS.switchBillingIntervalToMonthly)

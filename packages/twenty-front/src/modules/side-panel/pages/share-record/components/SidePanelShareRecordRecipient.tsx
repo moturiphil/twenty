@@ -1,6 +1,7 @@
 import { styled } from '@linaria/react';
 import { useLingui } from '@lingui/react/macro';
 import { isDefined } from 'twenty-shared/utils';
+import { getWorkspaceMemberNameOrEmail } from 'twenty-shared/workspace';
 import { IconLock, IconUsers } from 'twenty-ui/icon';
 import { Avatar } from 'twenty-ui/primitives/data-display';
 import { ListItem } from 'twenty-ui/primitives/navigation';
@@ -13,9 +14,7 @@ import { getRecordShareRoleAccessNote } from '@/object-record/record-sharing/uti
 import { type PartialWorkspaceMember } from '@/settings/roles/types/RoleWithPartialMembers';
 import { SidePanelShareRecordDropdownItem } from '@/side-panel/pages/share-record/components/SidePanelShareRecordDropdownItem';
 import { ListItemIconContainer } from '@/ui/navigation/list-item/components/ListItemIconContainer';
-import { getWorkspaceMemberNameOrEmail } from '@/workspace-member/utils/getWorkspaceMemberNameOrEmail';
 import {
-  type ObjectSharingReach,
   RecordSharePrincipalType,
   RecordShareRowCause,
   type RecordSharingFieldsFragment,
@@ -35,7 +34,6 @@ type SidePanelShareRecordRecipientProps = {
   member: PartialWorkspaceMember | undefined;
   roles: RecordSharingFieldsFragment['roles'];
   objectLabelPlural: string;
-  sharingReach: ObjectSharingReach;
   isSaving: boolean;
   setShare: ReturnType<typeof useRecordSharing>['setShare'];
   removeShare: ReturnType<typeof useRecordSharing>['removeShare'];
@@ -47,7 +45,6 @@ export const SidePanelShareRecordRecipient = ({
   member,
   roles,
   objectLabelPlural,
-  sharingReach,
   isSaving,
   setShare,
   removeShare,
@@ -71,9 +68,7 @@ export const SidePanelShareRecordRecipient = ({
     </ListItemIconContainer>
   ) : undefined;
   const roleAccessNote = getRecordShareRoleAccessNote({
-    accessLevel: share.accessLevel,
     principalRole: roles.find(({ id }) => id === principalRoleId),
-    sharingReach,
     objectLabelPlural,
   });
   const isEditable = share.rowCause === RecordShareRowCause.MANUAL;

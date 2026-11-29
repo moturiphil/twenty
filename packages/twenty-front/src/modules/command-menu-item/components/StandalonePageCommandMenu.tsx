@@ -7,6 +7,7 @@ import { CommandMenuItemEditButton } from '@/command-menu-item/edit/components/C
 import { EMPTY_COMMAND_MENU_CONTEXT_API } from '@/command-menu-item/constants/EmptyCommandMenuContextApi';
 import { commandMenuItemsSelector } from '@/command-menu-item/states/commandMenuItemsSelector';
 import { commandMenuTargetObjectPermissionsSelector } from '@/command-menu-item/states/commandMenuTargetObjectPermissionsSelector';
+import { doesCommandMenuItemMatchCoreObjectName } from '@/command-menu-item/utils/doesCommandMenuItemMatchCoreObjectName';
 import { doesCommandMenuItemMatchObjectMetadataId } from '@/command-menu-item/utils/doesCommandMenuItemMatchObjectMetadataId';
 import { doesCommandMenuItemMatchPageLayoutId } from '@/command-menu-item/utils/doesCommandMenuItemMatchPageLayoutId';
 import { resolveCommandMenuItemPinning } from '@/command-menu-item/utils/resolveCommandMenuItemPinning';
@@ -17,17 +18,25 @@ import { permissionFlagMapSelector } from '@/settings/roles/states/permissionFla
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
 import { getWorkspaceFeatureFlagsMap } from '@/workspace/utils/getWorkspaceFeatureFlagsMap';
 import { useMemo } from 'react';
+import { evaluateConditionalEvaluationExpression } from 'twenty-shared/conditional-evaluation';
 import {
   ContextStorePageType,
   type CommandMenuContextApi,
 } from 'twenty-shared/types';
-import { evaluateConditionalAvailabilityExpression } from 'twenty-shared/utils';
 import {
   CommandMenuItemAvailabilityType,
   EngineComponentKey,
 } from '~/generated-metadata/graphql';
 
-export const StandalonePageCommandMenu = () => {
+type StandalonePageCommandMenuProps = {
+  pageType?: ContextStorePageType;
+  isEditable?: boolean;
+};
+
+export const StandalonePageCommandMenu = ({
+  pageType = ContextStorePageType.Standalone,
+  isEditable = true,
+}: StandalonePageCommandMenuProps) => {
   const isLayoutCustomizationAllowedOnCurrentPage =
     useIsLayoutCustomizationAllowedOnCurrentPage();
   const commandMenuItems = useAtomStateValue(commandMenuItemsSelector);
@@ -47,7 +56,7 @@ export const StandalonePageCommandMenu = () => {
     );
 
     return {
-      pageType: ContextStorePageType.Standalone,
+      pageType,
       isInSidePanel: false,
       isDashboardPageLayoutInEditMode: false,
       isLayoutCustomizationModeEnabled,
@@ -65,8 +74,11 @@ export const StandalonePageCommandMenu = () => {
       canAccessFullAdminPanel: currentUser?.canAccessFullAdminPanel === true,
       objectMetadataItem: {},
       objectMetadataLabel: '',
+      coreObjectName: null,
+      currentView: null,
     };
   }, [
+    pageType,
     currentWorkspace?.featureFlags,
     permissionFlagMap,
     currentUser?.canImpersonate,
@@ -85,6 +97,7 @@ export const StandalonePageCommandMenu = () => {
           isLayoutCustomizationAllowedOnCurrentPage,
       )
       .filter(doesCommandMenuItemMatchObjectMetadataId(undefined))
+      .filter(doesCommandMenuItemMatchCoreObjectName(null))
       .filter(
         (item) =>
           item.availabilityType !==
@@ -94,7 +107,7 @@ export const StandalonePageCommandMenu = () => {
       )
       .filter(doesCommandMenuItemMatchPageLayoutId(currentPageLayoutId))
       .filter((item) =>
-        evaluateConditionalAvailabilityExpression(
+        evaluateConditionalEvaluationExpression(
           item.conditionalAvailabilityExpression,
           commandMenuContextApi,
         ),
@@ -121,7 +134,7 @@ export const StandalonePageCommandMenu = () => {
       }}
     >
       <PinnedCommandMenuItemButtons />
-      <CommandMenuItemEditButton />
+      {isEditable && <CommandMenuItemEditButton />}
     </CommandMenuContext.Provider>
   );
 };

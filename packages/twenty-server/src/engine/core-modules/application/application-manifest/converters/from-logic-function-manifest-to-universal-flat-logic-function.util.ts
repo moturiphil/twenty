@@ -2,10 +2,11 @@ import { parse } from 'path';
 
 import { isNonEmptyString } from '@sniptt/guards';
 import { type LogicFunctionManifest } from 'twenty-shared/application';
+import { LOGIC_FUNCTION_MAX_RETRY_LIMIT } from 'twenty-shared/logic-function';
 import { isDefined } from 'twenty-shared/utils';
 
 import { ApplicationRegistrationSourceType } from 'src/engine/core-modules/application/application-registration/enums/application-registration-source-type.enum';
-import { IDENTIFY_ACCOUNT_TIMEOUT_SECONDS } from 'src/engine/core-modules/application/connection-provider/constants/identify-account-timeout-seconds.constant';
+import { CONNECTION_FLOW_LOGIC_FUNCTION_TIMEOUT_SECONDS } from 'src/engine/core-modules/application/connection-provider/constants/connection-flow-logic-function-timeout-seconds.constant';
 import { isPackagedApplicationSource } from 'src/engine/core-modules/application/application-registration/utils/is-packaged-application-source.util';
 import { type AllFlatEntityMaps } from 'src/engine/metadata-modules/flat-entity/types/all-flat-entity-maps.type';
 import { findFlatEntityByUniversalIdentifier } from 'src/engine/metadata-modules/flat-entity/utils/find-flat-entity-by-universal-identifier.util';
@@ -13,6 +14,7 @@ import {
   LogicFunctionExecutionMode,
   LogicFunctionRuntime,
 } from 'src/engine/metadata-modules/logic-function/logic-function.entity';
+import { toStoredDatabaseEventTriggerSettingsOrThrow } from 'src/engine/core-modules/application/application-manifest/utils/to-stored-database-event-trigger-settings-or-throw.util';
 import { type UniversalFlatLogicFunction } from 'src/engine/workspace-manager/workspace-migration/universal-flat-entity/types/universal-flat-logic-function.type';
 
 const resolveExecutionMode = ({
@@ -56,20 +58,24 @@ export const fromLogicFunctionManifestToUniversalFlatLogicFunction = ({
   applicationUniversalIdentifier,
   applicationSourceType,
   existingFlatLogicFunctionMaps,
-  identifyAccountLogicFunctionUniversalIdentifiers,
+  connectionFlowLogicFunctionUniversalIdentifiers,
   now,
 }: {
   logicFunctionManifest: LogicFunctionManifest;
   applicationUniversalIdentifier: string;
   applicationSourceType: ApplicationRegistrationSourceType;
   existingFlatLogicFunctionMaps: AllFlatEntityMaps['flatLogicFunctionMaps'];
-  identifyAccountLogicFunctionUniversalIdentifiers: Set<string>;
+  connectionFlowLogicFunctionUniversalIdentifiers: Set<string>;
   now: string;
 }): UniversalFlatLogicFunction => {
   const name =
     logicFunctionManifest.name ?? parse(logicFunctionManifest.handlerName).name;
 
   const timeoutSeconds = logicFunctionManifest.timeoutSeconds ?? 300;
+  // TODO: remove with the legacy databaseEventTriggerSettings / DATABASE_EVENT manifest form
+  const eventTriggerSettings =
+    logicFunctionManifest.eventTriggerSettings ??
+    logicFunctionManifest.databaseEventTriggerSettings;
 
   return {
     universalIdentifier: logicFunctionManifest.universalIdentifier,
@@ -77,18 +83,26 @@ export const fromLogicFunctionManifestToUniversalFlatLogicFunction = ({
     name,
     description: logicFunctionManifest.description ?? null,
     runtime: LogicFunctionRuntime.NODE22,
-    timeoutSeconds: identifyAccountLogicFunctionUniversalIdentifiers.has(
+    timeoutSeconds: connectionFlowLogicFunctionUniversalIdentifiers.has(
       logicFunctionManifest.universalIdentifier,
     )
-      ? Math.min(timeoutSeconds, IDENTIFY_ACCOUNT_TIMEOUT_SECONDS)
+      ? Math.min(timeoutSeconds, CONNECTION_FLOW_LOGIC_FUNCTION_TIMEOUT_SECONDS)
       : timeoutSeconds,
+    jobFailureHandlerName: logicFunctionManifest.jobFailureHandlerName ?? null,
+    retryLimit: isDefined(logicFunctionManifest.retryLimit)
+      ? Math.min(
+          Math.max(Math.trunc(logicFunctionManifest.retryLimit), 0),
+          LOGIC_FUNCTION_MAX_RETRY_LIMIT,
+        )
+      : null,
     sourceHandlerPath: logicFunctionManifest.sourceHandlerPath,
     builtHandlerPath: logicFunctionManifest.builtHandlerPath,
     handlerName: logicFunctionManifest.handlerName,
     checksum: logicFunctionManifest.builtHandlerChecksum,
     cronTriggerSettings: logicFunctionManifest.cronTriggerSettings ?? null,
-    databaseEventTriggerSettings:
-      logicFunctionManifest.databaseEventTriggerSettings ?? null,
+    databaseEventTriggerSettings: isDefined(eventTriggerSettings)
+      ? toStoredDatabaseEventTriggerSettingsOrThrow(eventTriggerSettings)
+      : null,
     httpRouteTriggerSettings:
       logicFunctionManifest.httpRouteTriggerSettings ?? null,
     serverRouteTriggerSettings:

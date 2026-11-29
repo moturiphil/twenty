@@ -3,6 +3,8 @@ import { SpreadsheetImportTable } from '@/spreadsheet-import/components/Spreadsh
 import { StepNavigationButton } from '@/spreadsheet-import/components/StepNavigationButton';
 import { useHideStepBar } from '@/spreadsheet-import/hooks/useHideStepBar';
 import { useSpreadsheetImportInternal } from '@/spreadsheet-import/hooks/useSpreadsheetImportInternal';
+import { spreadsheetImportCreatedRecordsProgressState } from '@/spreadsheet-import/states/spreadsheetImportCreatedRecordsProgressState';
+import { spreadsheetImportDialogState } from '@/spreadsheet-import/states/spreadsheetImportDialogState';
 import { type SpreadsheetImportStep } from '@/spreadsheet-import/steps/types/SpreadsheetImportStep';
 import { SpreadsheetImportStepType } from '@/spreadsheet-import/steps/types/SpreadsheetImportStepType';
 import {
@@ -14,6 +16,7 @@ import { SpreadsheetColumnType } from '@/spreadsheet-import/types/SpreadsheetCol
 import { addErrorsAndRunHooks } from '@/spreadsheet-import/utils/dataMutations';
 import { useDialogManager } from '@/ui/feedback/dialog-manager/hooks/useDialogManager';
 import { styled } from '@linaria/react';
+import { useStore } from 'jotai';
 import { Trans, useLingui } from '@lingui/react/macro';
 import {
   type Dispatch,
@@ -106,6 +109,7 @@ export const ValidationStep = ({
   setCurrentStepState,
   onBack,
 }: ValidationStepProps) => {
+  const store = useStore();
   const hideStepBar = useHideStepBar();
   const { enqueueDialog } = useDialogManager();
   const {
@@ -125,9 +129,9 @@ export const ValidationStep = ({
       [],
     ),
   );
-  const [selectedRows, setSelectedRows] = useState<
-    ReadonlySet<number | string>
-  >(new Set());
+  const [selectedRows, setSelectedRows] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
   const [filterByErrors, setFilterByErrors] = useState(false);
 
   const updateData = useCallback(
@@ -152,9 +156,11 @@ export const ValidationStep = ({
       rows: typeof data,
       changedData?: RowsChangeData<(typeof data)[number]>,
     ) => {
-      const changes = changedData?.indexes.reduce(
+      const changes = changedData?.indexes.reduce<
+        Record<number, (typeof data)[number]>
+      >(
         // Todo: remove usage of react-data-grid
-        (acc: any, index: any) => {
+        (acc, index) => {
           // when data is filtered val !== actual index in data
           const realIndex = data.findIndex(
             (value) => value.__index === rows[index].__index,
@@ -162,7 +168,7 @@ export const ValidationStep = ({
           acc[realIndex] = rows[index];
           return acc;
         },
-        {} as Record<number, (typeof data)[number]>,
+        {},
       );
       const newData = Object.assign([], data, changes);
       updateData(newData);
@@ -189,7 +195,9 @@ export const ValidationStep = ({
                 column.key === 'select-row',
             ).length > 0;
 
-          if (!hasBeenImported) return null;
+          if (!hasBeenImported) {
+            return null;
+          }
           return column;
         })
         .filter(isDefined),
@@ -224,16 +232,12 @@ export const ValidationStep = ({
         if (isDefined(__errors)) {
           for (const key in __errors) {
             if (__errors[key].level === 'error') {
-              acc.invalidStructuredRows.push(
-                values as unknown as ImportedStructuredRow,
-              );
+              acc.invalidStructuredRows.push(values);
               return acc;
             }
           }
         }
-        acc.validStructuredRows.push(
-          values as unknown as ImportedStructuredRow,
-        );
+        acc.validStructuredRows.push(values);
         return acc;
       },
       {
@@ -249,8 +253,36 @@ export const ValidationStep = ({
     });
     hideStepBar();
 
-    await onSubmit(calculatedData, file);
-    onClose();
+    try {
+      await onSubmit(calculatedData, file);
+      onClose();
+    } catch {
+      const importedRecordsCount = store.get(
+        spreadsheetImportCreatedRecordsProgressState.atom,
+      );
+      const importedRows = new Set(
+        data
+          .filter(
+            (row) =>
+              !Object.values(row.__errors ?? {}).some(
+                (rowError) => rowError.level === 'error',
+              ),
+          )
+          .slice(0, importedRecordsCount),
+      );
+      const remainingRows = data.filter((row) => !importedRows.has(row));
+
+      updateData(remainingRows);
+      setCurrentStepState({
+        type: SpreadsheetImportStepType.validateData,
+        data: remainingRows,
+        importedColumns,
+      });
+      store.set(spreadsheetImportDialogState.atom, (state) => ({
+        ...state,
+        isStepBarVisible: true,
+      }));
+    }
   };
   const onContinue = () => {
     const invalidData = data.find((value) => {
@@ -297,7 +329,7 @@ export const ValidationStep = ({
                 onRowsChange={updateRow}
                 columns={columns}
                 selectedRows={selectedRows}
-                onSelectedRowsChange={setSelectedRows as any} // TODO: replace 'any'
+                onSelectedRowsChange={setSelectedRows}
                 renderers={{
                   noRowsFallback: (
                     <StyledNoRowsContainer>

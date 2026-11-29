@@ -12,7 +12,7 @@ export const useToggleActivityLink = ({
   targetRecord,
   activityLinkConfig,
   activityIds,
-  timelineQuery,
+  timelineQueries,
 }: {
   targetRecord: Pick<ActivityTargetableObject, 'id'>;
   activityLinkConfig: Pick<
@@ -22,7 +22,7 @@ export const useToggleActivityLink = ({
     | 'targetJoinColumnName'
   >;
   activityIds: string[];
-  timelineQuery: DocumentNode;
+  timelineQueries: DocumentNode[];
 }) => {
   const apolloCoreClient = useApolloCoreClient();
   const [pendingActivityIds, setPendingActivityIds] = useState<string[]>([]);
@@ -33,7 +33,12 @@ export const useToggleActivityLink = ({
     targetJoinColumnName,
   } = activityLinkConfig;
 
-  const { records: junctionRecords, refetch } = useFindManyRecords({
+  const {
+    records: junctionRecords,
+    loading: isLoadingActivityLinks,
+    error: activityLinksError,
+    refetch,
+  } = useFindManyRecords({
     objectNameSingular: junctionObjectNameSingular,
     filter: {
       [targetJoinColumnName]: { eq: targetRecord.id },
@@ -55,9 +60,11 @@ export const useToggleActivityLink = ({
       (junctionRecord) => junctionRecord[activityJoinColumnName],
     ),
   );
+  const areActivityLinksReady =
+    !isLoadingActivityLinks && !isDefined(activityLinksError);
 
   const toggleActivityLink = async (activityId: string) => {
-    if (pendingActivityIds.includes(activityId)) {
+    if (!areActivityLinksReady || pendingActivityIds.includes(activityId)) {
       return;
     }
 
@@ -80,7 +87,7 @@ export const useToggleActivityLink = ({
 
       await Promise.all([
         refetch(),
-        apolloCoreClient.refetchQueries({ include: [timelineQuery] }),
+        apolloCoreClient.refetchQueries({ include: timelineQueries }),
       ]);
     } finally {
       setPendingActivityIds((currentIds) =>
@@ -89,5 +96,10 @@ export const useToggleActivityLink = ({
     }
   };
 
-  return { linkedActivityIds, pendingActivityIds, toggleActivityLink };
+  return {
+    linkedActivityIds,
+    pendingActivityIds,
+    areActivityLinksReady,
+    toggleActivityLink,
+  };
 };

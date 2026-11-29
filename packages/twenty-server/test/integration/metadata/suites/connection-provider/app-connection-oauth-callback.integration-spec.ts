@@ -1,7 +1,4 @@
 import { createHash } from 'crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
-import { tmpdir } from 'os';
-import { join } from 'path';
 
 import { http, HttpResponse } from 'msw';
 import request from 'supertest';
@@ -10,9 +7,13 @@ import { cleanupApplicationAndAppRegistration } from 'test/integration/metadata/
 import { setupApplicationForSync } from 'test/integration/metadata/suites/application/utils/setup-application-for-sync.util';
 import { syncApplication } from 'test/integration/metadata/suites/application/utils/sync-application.util';
 import { uploadApplicationFile } from 'test/integration/metadata/suites/application/utils/upload-application-file.util';
+import { readFlowCookie } from 'test/integration/metadata/suites/connection-provider/utils/read-flow-cookie.util';
+import { buildSignedInBrowserHeaders } from 'test/integration/metadata/suites/connection-provider/utils/build-signed-in-browser-headers.util';
 import { generateTransientTokenResponse } from 'test/integration/utils/generate-transient-token.util';
 import { getAppProviderByClassName } from 'test/integration/utils/get-app-provider-by-class-name.util';
 import { setupHttpMock } from 'test/integration/utils/http-mock.util';
+import { type MarkerServer } from 'test/integration/types/marker-server.type';
+import { startMarkerServer } from 'test/integration/utils/start-marker-server.util';
 import { waitForAllJobsToFinish } from 'test/integration/utils/wait-for-all-jobs-to-finish.util';
 import {
   type LogicFunctionManifest,
@@ -47,8 +48,8 @@ const IDENTIFY_ACCOUNT_SOURCE = `export const handler = ({ accessToken }) => {
 
 describe('app connection OAuth callback', () => {
   let provider: ConnectionProviderEntity;
-  let fixtureDirectory: string;
-  let onConnectExecutionsPath: string;
+  let markerServer: MarkerServer;
+  let onConnectExecutionsUrl: string;
   let tokenExchanges: string[];
 
   setupHttpMock(
@@ -75,8 +76,10 @@ describe('app connection OAuth callback', () => {
     }),
   );
 
-  const readExecutions = (path: string): string[] =>
-    existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n') : [];
+  const readExecutions = (markerUrl: string): string[] =>
+    markerServer.hasMarker(markerUrl)
+      ? markerServer.readMarker(markerUrl).trim().split('\n')
+      : [];
 
   const readAccounts = (): Promise<ConnectedAccountEntity[]> =>
     globalThis.testDataSource.query(
@@ -98,16 +101,20 @@ describe('app connection OAuth callback', () => {
     });
   };
 
+  let browserCookie: string | undefined;
+
   type AuthorizeArgs = {
     reconnectingConnectedAccountId?: string;
     redirectLocation?: string;
     providerName?: string;
+    browserHeaders?: Record<string, string>;
   };
 
   const requestAuthorization = async ({
     reconnectingConnectedAccountId,
     redirectLocation,
     providerName = provider.name,
+    browserHeaders,
   }: AuthorizeArgs = {}): Promise<URL> => {
     const transient = await generateTransientTokenResponse({
       token: APPLE_JANE_ADMIN_ACCESS_TOKEN,
@@ -115,18 +122,24 @@ describe('app connection OAuth callback', () => {
 
     expect(transient.errors).toBeUndefined();
 
+    const transientToken =
+      transient.data.generateTransientToken.transientToken.token;
     const response = await request(`http://localhost:${APP_PORT}`)
       .get('/auth/apps/authorize')
+      .set(
+        browserHeaders ??
+          (await buildSignedInBrowserHeaders({ transientToken })),
+      )
       .query({
         applicationId: provider.applicationId,
         providerName,
-        transientToken:
-          transient.data.generateTransientToken.transientToken.token,
+        transientToken,
         reconnectingConnectedAccountId,
         redirectLocation,
       });
 
     expect(response.status).toBe(302);
+    browserCookie = readFlowCookie(response);
 
     return new URL(response.headers.location);
   };
@@ -147,6 +160,7 @@ describe('app connection OAuth callback', () => {
   const callback = async (state: string, code: string): Promise<URL> => {
     const response = await request(`http://localhost:${APP_PORT}`)
       .get('/auth/apps/callback')
+      .set('Cookie', browserCookie ?? '')
       .query({ state, code });
 
     expect(response.status).toBe(302);
@@ -156,8 +170,8 @@ describe('app connection OAuth callback', () => {
   };
 
   beforeAll(async () => {
-    fixtureDirectory = mkdtempSync(join(tmpdir(), 'app-connection-callback-'));
-    onConnectExecutionsPath = join(fixtureDirectory, 'on-connect-executions');
+    markerServer = await startMarkerServer();
+    onConnectExecutionsUrl = markerServer.markerUrl('on-connect-executions');
 
     await setupApplicationForSync({
       applicationUniversalIdentifier: APPLICATION_IDENTIFIER,
@@ -176,9 +190,8 @@ describe('app connection OAuth callback', () => {
       {
         universalIdentifier: ON_CONNECT_IDENTIFIER,
         name: 'on-connect',
-        source: `import { appendFileSync } from 'node:fs';
-export const handler = ({ connectedAccountId }) => {
-  appendFileSync(${JSON.stringify(onConnectExecutionsPath)}, connectedAccountId + '\\n');
+        source: `export const handler = async ({ connectedAccountId }) => {
+  await fetch(${JSON.stringify(onConnectExecutionsUrl)}, { method: 'POST', body: connectedAccountId + '\\n' });
 };`,
       },
     ];
@@ -265,7 +278,7 @@ export const handler = ({ connectedAccountId }) => {
 
   beforeEach(() => {
     tokenExchanges = [];
-    rmSync(onConnectExecutionsPath, { force: true });
+    markerServer.clearMarker(onConnectExecutionsUrl);
   });
 
   afterEach(async () => {
@@ -279,7 +292,48 @@ export const handler = ({ connectedAccountId }) => {
     await cleanupApplicationAndAppRegistration({
       applicationUniversalIdentifier: APPLICATION_IDENTIFIER,
     });
-    rmSync(fixtureDirectory, { recursive: true, force: true });
+    await markerServer.close();
+  });
+
+  it('refuses a callback from a browser that did not start the sign-in', async () => {
+    const state = await authorize();
+
+    browserCookie = undefined;
+
+    const redirect = await callback(state, 'team-a:first');
+
+    expect(redirect.searchParams.get('errorMessage')).toContain(
+      'browser that started it',
+    );
+    expect(await readAccounts()).toEqual([]);
+    expect(readExecutions(onConnectExecutionsUrl)).toEqual([]);
+  });
+
+  it('refuses to start a sign-in in a browser that is not signed in to Twenty', async () => {
+    const redirect = await requestAuthorization({ browserHeaders: {} });
+
+    expect(redirect.searchParams.get('errorMessage')).toContain(
+      'signed in as the requesting user',
+    );
+    expect(browserCookie).toBeUndefined();
+  });
+
+  it('refuses to start a sign-in in a browser signed in as another member', async () => {
+    const otherMember = await generateTransientTokenResponse({
+      token: APPLE_PHIL_GUEST_ACCESS_TOKEN,
+    });
+
+    const redirect = await requestAuthorization({
+      browserHeaders: await buildSignedInBrowserHeaders({
+        transientToken:
+          otherMember.data.generateTransientToken.transientToken.token,
+      }),
+    });
+
+    expect(redirect.searchParams.get('errorMessage')).toContain(
+      'signed in as the requesting user',
+    );
+    expect(browserCookie).toBeUndefined();
   });
 
   it('stores the identified account on first connect and runs onConnect for it', async () => {
@@ -291,7 +345,7 @@ export const handler = ({ connectedAccountId }) => {
       externalAccountId: 'team-a',
       handle: 'Handle team-a',
     });
-    expect(readExecutions(onConnectExecutionsPath)).toEqual([connection.id]);
+    expect(readExecutions(onConnectExecutionsUrl)).toEqual([connection.id]);
   });
 
   it('replaces credentials on the same connection when the reconnect resolves to the same account', async () => {
@@ -311,7 +365,7 @@ export const handler = ({ connectedAccountId }) => {
       externalAccountId: 'team-a',
     });
     expect(decryptAccessToken(connections[0])).toBe('team-a:second');
-    expect(readExecutions(onConnectExecutionsPath)).toEqual([
+    expect(readExecutions(onConnectExecutionsUrl)).toEqual([
       original.id,
       original.id,
     ]);
@@ -364,7 +418,7 @@ export const handler = ({ connectedAccountId }) => {
       handle: 'Handle team-a',
     });
     expect(decryptAccessToken(connections[0])).toBe('team-a:first');
-    expect(readExecutions(onConnectExecutionsPath)).toEqual([original.id]);
+    expect(readExecutions(onConnectExecutionsUrl)).toEqual([original.id]);
   });
 
   it('pins the identified account on a reconnect target that predates identification', async () => {
@@ -395,7 +449,7 @@ export const handler = ({ connectedAccountId }) => {
 
     expect(redirect.searchParams.has('errorMessage')).toBe(false);
     expect(connection.externalAccountId).toBeNull();
-    expect(readExecutions(onConnectExecutionsPath)).toEqual([connection.id]);
+    expect(readExecutions(onConnectExecutionsUrl)).toEqual([connection.id]);
   });
 
   it('clears the stored account when a reconnect opts out', async () => {
@@ -424,7 +478,7 @@ export const handler = ({ connectedAccountId }) => {
       'invalid result',
     );
     expect(await readAccounts()).toEqual([]);
-    expect(readExecutions(onConnectExecutionsPath)).toEqual([]);
+    expect(readExecutions(onConnectExecutionsUrl)).toEqual([]);
   });
 
   it('saves nothing and skips onConnect when the identify function fails', async () => {
@@ -437,11 +491,11 @@ export const handler = ({ connectedAccountId }) => {
       'broken:first',
     );
     expect(await readAccounts()).toEqual([]);
-    expect(readExecutions(onConnectExecutionsPath)).toEqual([]);
+    expect(readExecutions(onConnectExecutionsUrl)).toEqual([]);
   });
 
   it('returns to where the flow started with a short message when the token exchange fails', async () => {
-    const redirectLocation = `/settings/accounts/applications/${provider.applicationId}#connections`;
+    const redirectLocation = `/settings/app-preferences/${provider.applicationId}#connections`;
 
     const redirect = await callback(
       await authorize({ redirectLocation }),
@@ -449,7 +503,7 @@ export const handler = ({ connectedAccountId }) => {
     );
 
     expect(redirect.pathname).toBe(
-      `/settings/accounts/applications/${provider.applicationId}`,
+      `/settings/app-preferences/${provider.applicationId}`,
     );
     expect(redirect.hash).toBe('#connections');
     expect(redirect.searchParams.get('errorMessage')).toBe(
@@ -480,7 +534,7 @@ export const handler = ({ connectedAccountId }) => {
     );
 
     it.each(['http://', '//'])(
-      'falls back to the accounts page when redirectLocation is the malformed %s',
+      'falls back to the app preferences page when redirectLocation is the malformed %s',
       async (redirectLocation) => {
         const fallbackRedirect = await requestAuthorization({
           providerName: UNKNOWN_PROVIDER_NAME,
@@ -491,7 +545,7 @@ export const handler = ({ connectedAccountId }) => {
         });
 
         expect(redirect.origin).toBe(fallbackRedirect.origin);
-        expect(redirect.pathname).toBe('/settings/accounts');
+        expect(redirect.pathname).toBe('/settings/app-preferences');
         expect(redirect.searchParams.get('errorMessage')).not.toBeNull();
       },
     );
@@ -535,9 +589,9 @@ export const handler = ({ connectedAccountId }) => {
     expect(redirect.searchParams.get('errorMessage')).toContain(
       'invalid or expired',
     );
-    expect(redirect.pathname).toBe('/settings/accounts');
+    expect(redirect.pathname).toBe('/settings/app-preferences');
     expect(tokenExchanges).toEqual([]);
-    expect(readExecutions(onConnectExecutionsPath)).toEqual([]);
+    expect(readExecutions(onConnectExecutionsUrl)).toEqual([]);
     expect(await readAccounts()).toEqual([]);
   });
 
@@ -545,7 +599,7 @@ export const handler = ({ connectedAccountId }) => {
     const OTHER_APPLICATION_IDENTIFIER = v4();
     const OTHER_IDENTIFY_ACCOUNT_IDENTIFIER = v4();
     const OTHER_ROLE_IDENTIFIER = v4();
-    let otherIdentifyExecutionsPath: string;
+    let otherIdentifyExecutionsUrl: string;
     let otherLogicFunctionManifest: LogicFunctionManifest;
 
     const buildOtherApplicationManifest = (
@@ -567,14 +621,12 @@ export const handler = ({ connectedAccountId }) => {
       });
 
     beforeAll(async () => {
-      otherIdentifyExecutionsPath = join(
-        fixtureDirectory,
+      otherIdentifyExecutionsUrl = markerServer.markerUrl(
         'other-identify-executions',
       );
 
-      const source = `import { appendFileSync } from 'node:fs';
-export const handler = () => {
-  appendFileSync(${JSON.stringify(otherIdentifyExecutionsPath)}, 'executed\\n');
+      const source = `export const handler = async () => {
+  await fetch(${JSON.stringify(otherIdentifyExecutionsUrl)}, { method: 'POST', body: 'executed\\n' });
   return { externalAccountId: 'other-application' };
 };`;
 
@@ -616,7 +668,7 @@ export const handler = () => {
     }, 120000);
 
     beforeEach(() => {
-      rmSync(otherIdentifyExecutionsPath, { force: true });
+      markerServer.clearMarker(otherIdentifyExecutionsUrl);
     });
 
     afterAll(async () => {
@@ -680,8 +732,8 @@ export const handler = () => {
           'not found in its application',
         );
         expect(await readAccounts()).toEqual([]);
-        expect(readExecutions(otherIdentifyExecutionsPath)).toEqual([]);
-        expect(readExecutions(onConnectExecutionsPath)).toEqual([]);
+        expect(readExecutions(otherIdentifyExecutionsUrl)).toEqual([]);
+        expect(readExecutions(onConnectExecutionsUrl)).toEqual([]);
       } finally {
         await globalThis.testDataSource.query(
           'UPDATE core."connectionProvider" SET "identifyAccountLogicFunctionUniversalIdentifier" = $1 WHERE id = $2',

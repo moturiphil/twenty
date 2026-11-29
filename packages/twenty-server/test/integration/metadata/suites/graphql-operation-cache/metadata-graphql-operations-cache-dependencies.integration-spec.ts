@@ -52,7 +52,7 @@ const OBJECT_METADATA_ITEMS_QUERY = gql`
             indexWhereClause
             indexType
             isUnique
-            isCustom
+            isSystemSideEffect
             indexFieldMetadataList {
               id
               fieldMetadataId
@@ -164,7 +164,7 @@ const FIND_ALL_VIEWS_QUERY = gql`
       calendarFieldMetadataId
       calendarEndFieldMetadataId
       calendarLayout
-      visibility
+      isPrivate
       createdByUserWorkspaceId
       isActive
       viewFields {

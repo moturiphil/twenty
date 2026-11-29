@@ -7,16 +7,18 @@ import { deleteOneAgent } from 'test/integration/metadata/suites/agent/utils/del
 import { createOneRole } from 'test/integration/metadata/suites/role/utils/create-one-role.util';
 import { deleteOneRole } from 'test/integration/metadata/suites/role/utils/delete-one-role.util';
 import { findOneRoleByLabel } from 'test/integration/metadata/suites/role/utils/find-one-role-by-label.util';
+import { updateOneRole } from 'test/integration/metadata/suites/role/utils/update-one-role.util';
 import { updateWorkspaceMemberRole } from 'test/integration/metadata/suites/role/utils/update-workspace-member-role.util';
 import { makeMetadataApiRequest } from 'test/integration/metadata/suites/utils/make-metadata-api-request.util';
 import { getAppProviderByClassName } from 'test/integration/utils/get-app-provider-by-class-name.util';
+import { findUserWorkspaceRoleTargets } from 'test/integration/utils/find-user-workspace-role-targets.util';
 
 import { BillingEntitlementKey } from 'src/engine/core-modules/billing/enums/billing-entitlement-key.enum';
 import { type WorkspaceBillingEntitlementsCacheService } from 'src/engine/core-modules/billing/services/workspace-billing-entitlements-cache.service';
 import { type UserEntity } from 'src/engine/core-modules/user/user.entity';
 import { type UserWorkspaceService } from 'src/engine/core-modules/user-workspace/user-workspace.service';
 import { type WorkspaceEntity } from 'src/engine/core-modules/workspace/workspace.entity';
-import { PermissionsExceptionCode } from 'src/engine/metadata-modules/permissions/permissions.exception';
+import { PermissionsExceptionCode } from 'src/engine/permissions/permissions.exception';
 import { type WorkspaceCacheService } from 'src/engine/workspace-cache/services/workspace-cache.service';
 import { SEED_APPLE_WORKSPACE_ID } from 'src/engine/workspace-manager/dev-seeder/core/constants/seeder-workspaces.constant';
 import { USER_WORKSPACE_DATA_SEED_IDS } from 'src/engine/workspace-manager/dev-seeder/core/utils/seed-user-workspaces.util';
@@ -93,6 +95,32 @@ describe('Custom role assignment without the custom roles entitlement', () => {
     });
 
     expectOneNotInternalServerErrorSnapshot({ errors });
+  });
+
+  it('should still create a role that members or API keys can be assigned', async () => {
+    const { data, errors } = await createOneRole({
+      expectToFail: false,
+      input: { label: 'Unentitled custom role' },
+    });
+
+    expect(errors).toBeUndefined();
+
+    await deleteOneRole({
+      expectToFail: false,
+      input: { idToDelete: data.createOneRole.id },
+    });
+  });
+
+  it('should still update a custom role that members can already be assigned', async () => {
+    const { errors } = await updateOneRole({
+      expectToFail: false,
+      input: {
+        idToUpdate: customRoleId,
+        updatePayload: { description: 'Edited without the entitlement' },
+      },
+    });
+
+    expect(errors).toBeUndefined();
   });
 
   describe('when a new user joins with a custom role', () => {
@@ -192,6 +220,7 @@ describe('Custom role assignment without the custom roles entitlement', () => {
         label: 'Agent only role',
         canBeAssignedToUsers: false,
         canBeAssignedToAgents: true,
+        canBeAssignedToApiKeys: false,
       },
     });
 
@@ -260,10 +289,9 @@ describe('Custom role assignment without the custom roles entitlement', () => {
 
     expect(errors).toBeUndefined();
 
-    const roleTargets: { roleId: string }[] = await global.testDataSource.query(
-      `SELECT "roleId" FROM core."roleTarget" WHERE "workspaceId" = $1 AND "userWorkspaceId" = $2`,
-      [SEED_APPLE_WORKSPACE_ID, USER_WORKSPACE_DATA_SEED_IDS.PHIL],
-    );
+    const roleTargets = await findUserWorkspaceRoleTargets({
+      userWorkspaceId: USER_WORKSPACE_DATA_SEED_IDS.PHIL,
+    });
 
     expect(roleTargets).toEqual([{ roleId: guestRoleId }]);
   });
